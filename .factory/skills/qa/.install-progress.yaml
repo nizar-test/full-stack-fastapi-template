@@ -1,0 +1,34 @@
+category_1:
+  default_target: local
+  restrictions: none
+category_2:
+  roles:
+    - admin (use FIRST_SUPERUSER env vars)
+    - regular_user (create via signup each run)
+    - new_signup (fresh registration persona)
+  admin_credentials: FIRST_SUPERUSER env vars
+  regular_user_creation: signup flow with qa+signup_{RUN_ID}@example.com
+  credentials_storage: env-var
+category_3:
+  flows_confirmed: true
+  flows:
+    - Login (email/password + remember me)
+    - Signup (self-registration)
+    - Password Recovery/Reset (email-based)
+    - Items CRUD (create/read/update/delete)
+    - User Settings (profile, password, delete account)
+    - Admin Panel (user management)
+  multi_persona: true (admin-only flows fail for regular users)
+  cleanup_needed: false (local dev DB)
+category_4:
+  email_testing: use Mailcatcher API (localhost:1080)
+category_5:
+  cleanup_strategy: none (local dev DB, can be reset)
+category_6:
+  imagemagick: true (already installed at /opt/homebrew/bin/magick)
+category_7:
+  generate_workflow: true
+  requirement: optional (informational only)
+  preview_deployments: false (uses Docker Compose on self-hosted runners)
+category_8:
+  failure_learning: suggest_in_report

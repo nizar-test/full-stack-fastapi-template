@@ -1,0 +1,81 @@
+project: FullStackFastAPITemplate
+imagemagick: true
+
+environments:
+  local:
+    frontend_url: http://localhost:5173
+    backend_url: http://localhost:8000
+    mailcatcher_url: http://localhost:1080
+    restrictions: []
+  staging:
+    frontend_url: https://${DOMAIN_STAGING}
+    backend_url: https://${DOMAIN_STAGING}/api/v1
+    restrictions: []
+  production:
+    frontend_url: https://${DOMAIN_PRODUCTION}
+    backend_url: https://${DOMAIN_PRODUCTION}/api/v1
+    restrictions: []
+
+default_target: local
+
+auth:
+  method: email-password
+  provider: custom (PyJWT + pwdlib Argon2/Bcrypt)
+  login_endpoint: /api/v1/login/access-token
+  token_type: bearer
+  token_storage: localStorage
+
+personas:
+  - name: admin
+    description: 'Superuser with full access to admin panel and all resources'
+    email_env: FIRST_SUPERUSER
+    password_env: FIRST_SUPERUSER_PASSWORD
+    credentials_source: env-var
+    test_focus: ['admin panel', 'user management', 'all items view', 'full CRUD']
+    cannot_do: []
+  - name: regular_user
+    description: 'Standard user who can manage own items and profile'
+    email_pattern: 'qa+user_{RUN_ID}@example.com'
+    password: 'QaTestPass123!'
+    credentials_source: env-var
+    test_focus: ['items CRUD', 'user settings', 'profile management']
+    cannot_do: ['access admin panel', 'manage other users', 'view other users items']
+  - name: new_signup
+    description: 'Fresh signup with no existing data, tests onboarding'
+    email_pattern: 'qa+signup_{RUN_ID}@example.com'
+    password: 'QaSignupPass123!'
+    credentials_source: env-var
+    test_focus: ['signup flow', 'empty states', 'first-run experience']
+    cannot_do: ['access admin panel', 'manage other users']
+
+apps:
+  frontend:
+    path_patterns: ['frontend/**']
+    skill: qa-web
+    test_tool: agent-browser
+    dev_command: 'cd frontend && bun run dev'
+    build_command: 'cd frontend && bun run build'
+  backend:
+    path_patterns: ['backend/**']
+    skill: qa-backend
+    test_tool: curl
+    dev_command: 'cd backend && fastapi dev app/main.py'
+
+feature_flags:
+  provider: none
+
+integrations:
+  email:
+    provider: custom-smtp
+    local_dev: mailcatcher
+    mailcatcher_api: http://localhost:1080
+  error_monitoring:
+    provider: sentry
+    dsn_env: SENTRY_DSN
+
+cleanup:
+  auto_cleanup: false
+  strategy: none
+  instructions: 'Local dev DB can be reset. No cleanup needed.'
+
+failure_learning: suggest_in_report

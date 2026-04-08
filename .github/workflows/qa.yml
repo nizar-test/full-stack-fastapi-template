@@ -1,0 +1,186 @@
+# QA Workflow - Automated functional testing via Factory Droid
+# This check is OPTIONAL (informational only) -- it does not block merges.
+
+name: QA
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+concurrency:
+  group: qa-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      db:
+        image: postgres:18
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: changethis
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mailcatcher:
+        image: schickling/mailcatcher
+        ports:
+          - 1080:1080
+          - 1025:1025
+
+    env:
+      DOMAIN: localhost
+      ENVIRONMENT: local
+      PROJECT_NAME: "Full Stack FastAPI Template"
+      STACK_NAME: full-stack-fastapi-template
+      SECRET_KEY: qa-secret-key-for-testing-only
+      FIRST_SUPERUSER: admin@example.com
+      FIRST_SUPERUSER_PASSWORD: changethis
+      POSTGRES_SERVER: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: app
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: changethis
+      SMTP_HOST: localhost
+      SMTP_PORT: "1025"
+      SMTP_TLS: "false"
+      EMAILS_FROM_EMAIL: noreply@example.com
+      FRONTEND_HOST: http://localhost:5173
+      BACKEND_CORS_ORIGINS: http://localhost,http://localhost:5173
+      USERS_OPEN_REGISTRATION: "true"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install ImageMagick
+        run: sudo apt-get install -y -qq imagemagick
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install backend dependencies and run migrations
+        run: |
+          cd backend
+          uv sync
+          uv run alembic upgrade head
+          uv run python app/initial_data.py
+
+      - name: Start backend server
+        run: |
+          cd backend
+          uv run fastapi dev app/main.py --host 0.0.0.0 --port 8000 &
+          echo "Waiting for backend..."
+          timeout 30 bash -c 'until curl -sf http://localhost:8000/api/v1/utils/health-check/; do sleep 1; done'
+          echo "Backend is ready"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install frontend dependencies and start dev server
+        run: |
+          cd frontend
+          echo "VITE_API_URL=http://localhost:8000" > .env
+          bun install
+          bun run dev &
+          echo "Waiting for frontend..."
+          timeout 30 bash -c 'until curl -sf http://localhost:5173; do sleep 1; done'
+          echo "Frontend is ready"
+
+      - name: Verify Mailcatcher
+        run: |
+          curl -sf http://localhost:1080 || echo "Mailcatcher not available"
+
+      - name: Install Droid CLI
+        run: curl -fsSL https://app.factory.ai/cli | sh
+
+      - name: Run QA
+        id: qa
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY }}
+        run: |
+          mkdir -p qa-results
+          RUN_ID="${{ github.run_number }}-$(date +%s)"
+          droid exec --auto high -p "You are running in a non-interactive CI environment. There is NO human available. Do NOT use AskUser, do NOT wait for confirmations, do NOT pause for input. Run the qa skill. The local dev environment is already running (backend on :8000, frontend on :5173, mailcatcher on :1080). Use RUN_ID=${RUN_ID}. Write the final report to qa-results/${RUN_ID}/report.md" 2>&1 | tee qa-output.txt
+
+      - name: Upload QA artifacts
+        if: always() && steps.qa.outcome != 'cancelled'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-results-${{ github.run_number }}
+          path: qa-results/
+          retention-days: 14
+
+      - name: Post QA report as PR comment
+        if: always() && steps.qa.outcome != 'cancelled' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR_NUMBER="${{ github.event.pull_request.number }}"
+          REPORT_FILE=$(find qa-results -name "report.md" -type f 2>/dev/null | head -1)
+
+          if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ]; then
+            BODY=$(cat "$REPORT_FILE")
+          else
+            BODY=$(cat <<'EOF'
+          ## QA Report
+
+          :grey_question: **INCONCLUSIVE** -- QA report file was not generated. Check the [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) and [artifacts](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.
+
+          <details>
+          <summary>Raw QA Output</summary>
+
+          ```
+          $(tail -100 qa-output.txt 2>/dev/null || echo "No output captured")
+          ```
+
+          </details>
+          EOF
+            )
+          fi
+
+          BODY="<!-- qa-report -->
+          ${BODY}
+
+          ---
+          📦 [Download artifacts](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) | 🔗 [Workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+
+          EXISTING_COMMENT=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" --jq '.[] | select(.body | startswith("<!-- qa-report -->")) | .id' | head -1)
+
+          if [ -n "$EXISTING_COMMENT" ]; then
+            gh api "repos/${{ github.repository }}/issues/comments/${EXISTING_COMMENT}" \
+              -X PATCH \
+              -f body="$BODY"
+            echo "Updated existing QA comment #${EXISTING_COMMENT}"
+          else
+            gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+              -X POST \
+              -f body="$BODY"
+            echo "Created new QA comment"
+          fi
