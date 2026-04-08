@@ -20,6 +20,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { LoadingButton } from "@/components/ui/loading-button"
 import { PasswordInput } from "@/components/ui/password-input"
+import { Checkbox } from "@/components/ui/checkbox"
 import useAuth, { isLoggedIn } from "@/hooks/useAuth"
 
 const formSchema = z.object({
@@ -28,7 +29,8 @@ const formSchema = z.object({
     .string()
     .min(1, { message: "Password is required" })
     .min(8, { message: "Password must be at least 8 characters" }),
-}) satisfies z.ZodType<AccessToken>
+  rememberMe: z.boolean().default(false),
+})
 
 type FormData = z.infer<typeof formSchema>
 
@@ -59,6 +61,7 @@ function Login() {
     defaultValues: {
       username: "",
       password: "",
+      rememberMe: false,
     },
   })
 
@@ -120,6 +123,25 @@ function Login() {
                     />
                   </FormControl>
                   <FormMessage className="text-xs" />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="rememberMe"
+              render={({ field }) => (
+                <FormItem className="flex items-center gap-2">
+                  <FormControl>
+                    <Checkbox
+                      data-testid="remember-me-checkbox"
+                      checked={field.value}
+                      onCheckedChange={field.onChange}
+                    />
+                  </FormControl>
+                  <FormLabel className="!mt-0 text-sm font-normal">
+                    Remember me for 30 days
+                  </FormLabel>
                 </FormItem>
               )}
             />
