@@ -127,7 +127,7 @@ jobs:
         run: |
           mkdir -p qa-results
           RUN_ID="${{ github.run_number }}-$(date +%s)"
-          droid exec --auto high -p "You are running in a non-interactive CI environment. There is NO human available. Do NOT use AskUser, do NOT wait for confirmations, do NOT pause for input. Run the qa skill. The local dev environment is already running (backend on :8000, frontend on :5173, mailcatcher on :1080). Use RUN_ID=${RUN_ID}. Write the final report to qa-results/${RUN_ID}/report.md" 2>&1 | tee qa-output.txt
+          droid exec --auto high "You are running in a non-interactive CI environment. There is NO human available. Do NOT use AskUser, do NOT wait for confirmations, do NOT pause for input. Run the qa skill. The local dev environment is already running (backend on :8000, frontend on :5173, mailcatcher on :1080). Use RUN_ID=${RUN_ID}. Write the final report to qa-results/${RUN_ID}/report.md" 2>&1 | tee qa-output.txt
 
       - name: Upload QA artifacts
         if: always() && steps.qa.outcome != 'cancelled'
@@ -148,21 +148,19 @@ jobs:
           if [ -n "$REPORT_FILE" ] && [ -f "$REPORT_FILE" ]; then
             BODY=$(cat "$REPORT_FILE")
           else
-            BODY=$(cat <<'EOF'
-          ## QA Report
+            RAW_OUTPUT=$(tail -100 qa-output.txt 2>/dev/null || echo "No output captured")
+            BODY="## QA Report
 
           :grey_question: **INCONCLUSIVE** -- QA report file was not generated. Check the [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) and [artifacts](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.
 
           <details>
           <summary>Raw QA Output</summary>
 
-          ```
-          $(tail -100 qa-output.txt 2>/dev/null || echo "No output captured")
-          ```
+          \`\`\`
+          ${RAW_OUTPUT}
+          \`\`\`
 
-          </details>
-          EOF
-            )
+          </details>"
           fi
 
           BODY="<!-- qa-report -->
